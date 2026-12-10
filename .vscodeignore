@@ -24,3 +24,6 @@ PRODUCT_FEATURES.md
 INSTALL.md
 PRESENTATION_CONTENT.md
 my reference.md
+
+# AI-DLC records of this repo (not part of the extension; .aidlc-sessions holds session ids)
+aidlc/**
