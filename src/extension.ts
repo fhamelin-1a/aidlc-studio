@@ -22,6 +22,7 @@ import { UpdateChecker } from './services/updateChecker';
 import { ChatBridge } from './services/chatBridge';
 import { parseQuestions } from './services/questionsParser';
 import { QuestionsPanel } from './views/questionsPanel';
+import { IntentPanel } from './views/intentPanel';
 import { Intent } from './types';
 
 let stateManager: StateManager;
@@ -239,7 +240,19 @@ function activateInternal(context: vscode.ExtensionContext): void {
     }),
 
     // Intent switching — direct click from tree (no QuickPick)
-    vscode.commands.registerCommand('amadeus-aidlc.switchIntentDirect', async (intent: Intent) => {
+    // Intent view (read-only). Arg: an Intent (tree click) or an IntentTreeItem.
+    vscode.commands.registerCommand('amadeus-aidlc.openIntent', (arg?: unknown) => {
+      const intent = intentOf(arg);
+      if (intent) {
+        IntentPanel.show(intent, agentBridge, outputChannel);
+      }
+    }),
+
+    vscode.commands.registerCommand('amadeus-aidlc.switchIntentDirect', async (arg: unknown) => {
+      const intent = intentOf(arg);
+      if (!intent) {
+        return;
+      }
       const confirm = await vscode.window.showInformationMessage(
         `Switch to "${intent.label}" (${intent.scope}, ${intent.createdAt})?`,
         'Switch',
@@ -367,6 +380,7 @@ function activateInternal(context: vscode.ExtensionContext): void {
     stateManager.invalidateCache();
     refreshAll();
     QuestionsPanel.notifyChanged();
+    IntentPanel.notifyChanged();
   };
   stateWatcher.onDidChange(onStateChange);
   stateWatcher.onDidCreate(onStateChange);
@@ -395,6 +409,7 @@ function activateInternal(context: vscode.ExtensionContext): void {
   const notified = new Map<string, number>();
   const onQuestionsChange = async (uri: vscode.Uri) => {
     QuestionsPanel.notifyChanged();
+    IntentPanel.notifyChanged();
     if (QuestionsPanel.current || !vscode.workspace.getConfiguration('amadeus-aidlc').get<boolean>('questions.notify', true)) {
       return;
     }
@@ -422,6 +437,17 @@ function activateInternal(context: vscode.ExtensionContext): void {
   questionsWatcher.onDidDelete(() => QuestionsPanel.notifyChanged());
   context.subscriptions.push(questionsWatcher);
 
+  // The Intent view also follows the audit trail and the engine's directive
+  // (what it waits for, recovery asks), which the state file does not reflect.
+  const intentRecordWatcher = vscode.workspace.createFileSystemWatcher(
+    '**/aidlc/spaces/*/intents/*/{audit/*.md,.aidlc-engine/active-directive.json,.aidlc-engine/guard-refusals/*.json}'
+  );
+  const onIntentRecord = () => IntentPanel.notifyChanged();
+  intentRecordWatcher.onDidChange(onIntentRecord);
+  intentRecordWatcher.onDidCreate(onIntentRecord);
+  intentRecordWatcher.onDidDelete(onIntentRecord);
+  context.subscriptions.push(intentRecordWatcher);
+
   outputChannel.appendLine('AIDLC Studio activated.');
 
   // Show welcome page on first install (or if setting is enabled)
@@ -431,6 +457,17 @@ function activateInternal(context: vscode.ExtensionContext): void {
     context.globalState.update('hasSeenWelcome', true);
     import('./views/welcomePanel').then(({ WelcomePanel }) => WelcomePanel.show(context));
   }
+}
+
+function intentOf(arg: unknown): Intent | undefined {
+  if (!arg || typeof arg !== 'object') {
+    return undefined;
+  }
+  const obj = arg as { intent?: unknown; directory?: unknown };
+  if (obj.intent && typeof obj.intent === 'object') {
+    return obj.intent as Intent;
+  }
+  return typeof obj.directory === 'string' ? (arg as Intent) : undefined;
 }
 
 function stageIdOf(arg: unknown): string | undefined {

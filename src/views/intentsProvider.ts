@@ -53,20 +53,13 @@ export class IntentsProvider implements vscode.TreeDataProvider<IntentTreeItem> 
 
       item.intent = intent;
 
-      // Clicking an inactive intent directly triggers switch with confirmation
-      if (!isCurrent) {
-        item.command = {
-          command: 'amadeus-aidlc.switchIntentDirect',
-          title: 'Switch to this intent',
-          arguments: [intent],
-        };
-      } else {
-        // Clicking the active intent shows status
-        item.command = {
-          command: 'amadeus-aidlc.showStatus',
-          title: 'Show workflow status',
-        };
-      }
+      // Clicking any intent opens its read-only Intent view. Switching stays
+      // available as the inline action on inactive intents and in the view.
+      item.command = {
+        command: 'amadeus-aidlc.openIntent',
+        title: 'Open intent',
+        arguments: [intent],
+      };
 
       item.tooltip = this.buildTooltip(intent, isCurrent);
 
@@ -84,7 +77,7 @@ export class IntentsProvider implements vscode.TreeDataProvider<IntentTreeItem> 
     if (isCurrent) {
       md.appendMarkdown(`---\n\n*This is the active intent.*`);
     } else {
-      md.appendMarkdown(`---\n\n*Click to switch to this intent.*`);
+      md.appendMarkdown(`---\n\n*Click to see where it stands. Use the switch icon to make it active.*`);
     }
     return md;
   }

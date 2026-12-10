@@ -240,6 +240,18 @@
         "title": "Answer Questions",
         "category": "AIDLC Studio",
         "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "amadeus-aidlc.openIntent",
+        "title": "Open Intent",
+        "category": "AIDLC Studio",
+        "icon": "$(target)"
+      },
+      {
+        "command": "amadeus-aidlc.switchIntentDirect",
+        "title": "Switch to This Intent",
+        "category": "AIDLC Studio",
+        "icon": "$(arrow-swap)"
       }
     ],
     "viewsContainers": {
@@ -346,6 +358,11 @@
           "command": "amadeus-aidlc.openQuestions",
           "when": "view == amadeus-aidlc.stages && viewItem =~ /^stage-(completed|active|revised|awaiting-approval)$/",
           "group": "inline@0"
+        },
+        {
+          "command": "amadeus-aidlc.switchIntentDirect",
+          "when": "view == amadeus-aidlc.intents && viewItem == intent-inactive",
+          "group": "inline@1"
         }
       ],
       "commandPalette": [
@@ -364,6 +381,14 @@
         {
           "command": "amadeus-aidlc.skipStage",
           "when": "amadeus-aidlc.hasAwaitingApproval"
+        },
+        {
+          "command": "amadeus-aidlc.openIntent",
+          "when": "false"
+        },
+        {
+          "command": "amadeus-aidlc.switchIntentDirect",
+          "when": "false"
         }
       ],
       "editor/title": [

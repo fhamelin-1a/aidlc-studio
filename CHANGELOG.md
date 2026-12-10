@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `amadeus-aidlc.questions.promptDelivery`.
 - Optional notification when the agent writes unanswered questions
   (`amadeus-aidlc.questions.notify`).
+- **Intent view** (click an intent in the Intents panel): read-only summary of
+  what the workflow is waiting for (engine block with its recovery options,
+  approval, plan approval, open questions, agent working), stage progress,
+  code written (from `source-manifest.json` and git), documents, and the
+  audit trail grouped by stage run. Inactive intents get an inline
+  "Switch to This Intent" action.
 
 ### Fixed
 
