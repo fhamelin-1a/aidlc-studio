@@ -454,7 +454,7 @@
             "clipboard"
           ],
           "enumDescriptions": [
-            "Send prompts straight to the workflow's Kiro chat session when this Kiro build supports it; otherwise copy them to the clipboard",
+            "Send prompts straight to the workflow's chat session when the host supports it, else place them in the chat input; copy them to the clipboard when neither is available",
             "Always copy prompts to the clipboard and focus the chat input"
           ],
           "default": "auto",
@@ -470,8 +470,8 @@
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
-    "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./",
+    "compile": "tsc -p ./ && tsc -p ./tsconfig.webview.json",
+    "watch": "tsc -watch -p ./ & tsc -watch -p ./tsconfig.webview.json",
     "lint": "eslint src --ext ts",
     "lint:fix": "eslint src --ext ts --fix",
     "test": "vitest --run",

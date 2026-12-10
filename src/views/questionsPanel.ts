@@ -2,18 +2,21 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { createHash, randomBytes } from 'crypto';
 import { StateManager } from '../services/stateManager';
-import { StateParser } from '../services/stateParser';
-import { KiroAgentBridge, AgentInfo } from '../services/kiroAgentBridge';
+import { ChatBridge, AgentInfo } from '../services/chatBridge';
 import { parseQuestions, QuestionSection } from '../services/questionsParser';
-import { continuePrompt, discussPrompt, DiscussKind, missingQuestionPrompt } from '../services/questionsPrompts';
-import { AnswerValue, Draft, DraftState, evaluateDraft, mergeDrafts, questionFingerprint } from '../services/questionsDrafts';
-import { Stage, StageStatus, WorkflowState } from '../types';
+import { continuePrompt, discussPrompt, missingQuestionPrompt } from '../services/questionsPrompts';
+import { AnswerValue, ArtifactView, DiscussKind, DocView, DraftState, FromPage, GateAction, ReviewView, SectionView, ToPage } from '../types/questionsProtocol';
+import { Draft, evaluateDraft, mergeDrafts, questionFingerprint } from '../services/questionsDrafts';
+import { Stage } from '../types';
+import { openGate, parseStateHeader, phaseProgress, pickDefaultFile, readOnlyReason, StateHeader, stageStatus, stagesInScope } from '../services/questionsStatus';
+import { activeIntentDir, findStageArtifacts, listQuestionFiles, readText, toRel } from '../services/intentFiles';
+import { planApprovalChallenge, planApprovalReceiptChoice } from '../services/planApproval';
 
 /**
  * "AIDLC Questions" editor tab: renders the active intent's `*-questions.md`
  * files as forms, writes answers back into the `[Answer]:` lines, and sends
  * follow-up prompts (ask / challenge / missing question / continue) to the
- * Kiro chat session that runs the workflow.
+ * chat that runs the workflow.
  *
  * Safety rules:
  * - only `[Answer]:` lines the person edited are rewritten;
@@ -22,23 +25,8 @@ import { Stage, StageStatus, WorkflowState } from '../types';
  * - files of stages that are not in progress are read-only.
  */
 
-const PHASE_NAMES = ['Initialization', 'Ideation', 'Inception', 'Construction', 'Operation'];
-const SKIP_DIRS = new Set(['.aidlc-engine', 'audit', 'amadeus-telemetry', 'node_modules', '.git']);
-const SCOPE_SKIP_REASON = 'Scope excludes this stage';
-const EDITABLE_STATUSES: StageStatus[] = ['active', 'revised'];
 const AGENT_POLL_MS = 2000;
 const DRAFTS_KEY = 'amadeus-aidlc.questions.drafts';
-
-interface QuestionsFileInfo {
-  uri: vscode.Uri;
-  /** Path relative to the workspace root, with forward slashes. */
-  relPath: string;
-  /** Stage slug: the folder holding the file (`<phase>/<stage>/` or `construction/<unit>/<stage>/`). */
-  stage: string;
-  open: number;
-  total: number;
-  mtime: number;
-}
 
 export interface QuestionsTarget {
   uri?: vscode.Uri;
@@ -47,177 +35,10 @@ export interface QuestionsTarget {
   review?: boolean;
 }
 
-export type GateAction = 'approve' | 'changes' | 'other';
-
 const MAX_RENDER_BYTES = 300 * 1024;
-const NOT_ARTIFACTS = /(-questions\.md|^memory\.md)$/;
 
-type InboundMessage =
-  | { type: 'ready' }
-  | { type: 'refresh' }
-  | { type: 'selectFile'; relPath: string }
-  | { type: 'openFile' }
-  | { type: 'drafts'; relPath: string; values: Record<string, AnswerValue | null> }
-  | { type: 'resolve'; key: string; action: 'keep' | 'useFile' }
-  | { type: 'continue' }
-  | { type: 'discuss'; kind: DiscussKind; key: string; text: string }
-  | { type: 'missing'; text: string }
-  | { type: 'gate'; action: GateAction; text: string }
-  | { type: 'checkpoint'; key: string; choice: string }
-  | { type: 'openArtifact'; relPath: string };
-
+type InboundMessage = FromPage;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-const toRel = (root: vscode.Uri, uri: vscode.Uri) => path.relative(root.fsPath, uri.fsPath).split(path.sep).join('/');
-
-async function readText(uri: vscode.Uri): Promise<string> {
-  return Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf-8');
-}
-
-async function findQuestionFiles(dir: vscode.Uri, depth = 0): Promise<vscode.Uri[]> {
-  if (depth > 6) {
-    return [];
-  }
-  let entries: [string, vscode.FileType][];
-  try {
-    entries = await vscode.workspace.fs.readDirectory(dir);
-  } catch {
-    return [];
-  }
-  const found: vscode.Uri[] = [];
-  for (const [name, type] of entries) {
-    const child = vscode.Uri.joinPath(dir, name);
-    if (type === vscode.FileType.Directory && !SKIP_DIRS.has(name)) {
-      found.push(...(await findQuestionFiles(child, depth + 1)));
-    } else if (type === vscode.FileType.File && name.endsWith('-questions.md')) {
-      found.push(child);
-    }
-  }
-  return found;
-}
-
-/** Folders named after the stage: `<phase>/<stage>/` or `construction/<unit>/<stage>/`. */
-async function findStageDirs(dir: vscode.Uri, slug: string, depth = 0): Promise<vscode.Uri[]> {
-  if (depth > 4) {
-    return [];
-  }
-  let entries: [string, vscode.FileType][];
-  try {
-    entries = await vscode.workspace.fs.readDirectory(dir);
-  } catch {
-    return [];
-  }
-  const found: vscode.Uri[] = [];
-  for (const [name, type] of entries) {
-    if (type !== vscode.FileType.Directory || SKIP_DIRS.has(name) || name.startsWith('.')) {
-      continue;
-    }
-    const child = vscode.Uri.joinPath(dir, name);
-    if (name === slug) {
-      found.push(child);
-    } else {
-      found.push(...(await findStageDirs(child, slug, depth + 1)));
-    }
-  }
-  return found;
-}
-
-/** Documents a stage produced (what the gate asks you to review). */
-async function findStageArtifacts(intentDir: vscode.Uri, slug: string): Promise<vscode.Uri[]> {
-  const out: vscode.Uri[] = [];
-  for (const stageDir of await findStageDirs(intentDir, slug)) {
-    const entries = await vscode.workspace.fs.readDirectory(stageDir);
-    for (const [name, type] of entries.sort(([a], [b]) => a.localeCompare(b))) {
-      if (type === vscode.FileType.File && !name.startsWith('.') && !NOT_ARTIFACTS.test(name)) {
-        out.push(vscode.Uri.joinPath(stageDir, name));
-      }
-    }
-  }
-  return out;
-}
-
-interface PlanApprovalChallenge {
-  session?: string;
-  questionsFile?: string;
-  options?: string[];
-}
-
-/**
- * The Plan Approval challenge the engine minted when the agent showed the
- * approval in the chat (`aidlc/.aidlc-sessions/plan-approval/challenge-<session>.json`).
- * The reply only counts while it exists, for this session and questions file.
- */
-async function planApprovalChallenge(root: vscode.Uri, sessionId: string | undefined, relPath: string): Promise<PlanApprovalChallenge | undefined> {
-  if (!sessionId) {
-    return undefined;
-  }
-  try {
-    const uri = vscode.Uri.joinPath(root, 'aidlc', '.aidlc-sessions', 'plan-approval', `challenge-${sessionId}.json`);
-    const c = JSON.parse(await readText(uri)) as PlanApprovalChallenge;
-    const dir = relPath.slice(0, relPath.lastIndexOf('/') + 1);
-    return c.session === sessionId && (!c.questionsFile || relPath.startsWith(c.questionsFile) || c.questionsFile === dir) ? c : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * The choice the engine certified for this exact plan, if any: receipts in
- * `aidlc/.aidlc-sessions/plan-approval/receipt-*.json` carry the plan's
- * approval fingerprint, so a revised plan (new fingerprint) is open again.
- */
-async function planApprovalReceiptChoice(root: vscode.Uri, fingerprint: string | undefined): Promise<string | undefined> {
-  if (!fingerprint) {
-    return undefined;
-  }
-  const dir = vscode.Uri.joinPath(root, 'aidlc', '.aidlc-sessions', 'plan-approval');
-  let entries: [string, vscode.FileType][];
-  try {
-    entries = await vscode.workspace.fs.readDirectory(dir);
-  } catch {
-    return undefined;
-  }
-  for (const [name] of entries) {
-    if (!name.startsWith('receipt-') || !name.endsWith('.json')) {
-      continue;
-    }
-    try {
-      const r = JSON.parse(await readText(vscode.Uri.joinPath(dir, name))) as { fingerprint?: string; choice?: string };
-      if (r.fingerprint === fingerprint && r.choice) {
-        return r.choice;
-      }
-    } catch {
-      // unreadable receipt: ignore
-    }
-  }
-  return undefined;
-}
-
-/** Active intent directory, using Studio's own resolution (active-intent pointer, then newest). */
-async function activeIntentDir(root: vscode.Uri): Promise<vscode.Uri | undefined> {
-  const stateUri = await new StateParser().findActiveState(root);
-  return stateUri ? vscode.Uri.joinPath(stateUri, '..') : undefined;
-}
-
-async function listQuestionFiles(root: vscode.Uri, dir: vscode.Uri, output?: vscode.OutputChannel): Promise<QuestionsFileInfo[]> {
-  const infos: QuestionsFileInfo[] = [];
-  for (const uri of await findQuestionFiles(dir)) {
-    try {
-      const [text, stat] = await Promise.all([readText(uri), vscode.workspace.fs.stat(uri)]);
-      const doc = parseQuestions(text);
-      infos.push({
-        uri,
-        relPath: toRel(root, uri),
-        stage: path.basename(path.dirname(uri.fsPath)),
-        open: doc.openCount,
-        total: doc.sections.length,
-        mtime: stat.mtime,
-      });
-    } catch (e) {
-      output?.appendLine(`[questions] cannot read ${uri.fsPath}: ${e instanceof Error ? e.message : e}`);
-    }
-  }
-  return infos.sort((a, b) => b.mtime - a.mtime);
-}
 
 export class QuestionsPanel {
   static current: QuestionsPanel | undefined;
@@ -249,7 +70,7 @@ export class QuestionsPanel {
     private readonly panel: vscode.WebviewPanel,
     private readonly extensionUri: vscode.Uri,
     private readonly stateManager: StateManager,
-    private readonly bridge: KiroAgentBridge,
+    private readonly bridge: ChatBridge,
     private readonly output: vscode.OutputChannel
   ) {
     this.drafts = QuestionsPanel.storage?.get<Record<string, Record<string, Draft>>>(DRAFTS_KEY) ?? {};
@@ -261,7 +82,7 @@ export class QuestionsPanel {
         this.scheduleRefresh();
       }
     }, null, this.disposables);
-    // Kiro's session.json lives outside the workspace, so file watchers do not
+    // The chat session record lives outside the workspace, so file watchers do not
     // see it: poll the agent status while the tab is visible.
     this.agentTimer = setInterval(() => void this.pollAgent(), AGENT_POLL_MS);
   }
@@ -273,7 +94,7 @@ export class QuestionsPanel {
   static async show(
     extensionUri: vscode.Uri,
     stateManager: StateManager,
-    bridge: KiroAgentBridge,
+    bridge: ChatBridge,
     output: vscode.OutputChannel,
     target: QuestionsTarget = {}
   ): Promise<boolean> {
@@ -303,7 +124,7 @@ export class QuestionsPanel {
         {
           enableScripts: true,
           retainContextWhenHidden: true,
-          localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'resources', 'questions')],
+          localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'resources', 'questions'), vscode.Uri.joinPath(extensionUri, 'out', 'web', 'webview')],
         }
       );
       panel.iconPath = new vscode.ThemeIcon('comment-discussion');
@@ -377,55 +198,11 @@ export class QuestionsPanel {
     return vscode.workspace.workspaceFolders?.[0]?.uri;
   }
 
-  private async currentStatus(dir: vscode.Uri): Promise<{ stage?: string; next?: string; status?: string; total?: number; completed?: number }> {
+  private async currentStatus(dir: vscode.Uri): Promise<StateHeader> {
     try {
-      const text = await readText(vscode.Uri.joinPath(dir, 'aidlc-state.md'));
-      const field = (k: string) => text.match(new RegExp(`^\\s*-\\s*\\*\\*${k}\\*\\*:\\s*(.+)$`, 'im'))?.[1].trim();
-      const num = (k: string) => {
-        const v = Number(field(k));
-        return Number.isFinite(v) ? v : undefined;
-      };
-      // "Execution Plan Summary" counts only the stages in scope.
-      return {
-        stage: field('Current Stage'),
-        next: field('Next Stage'),
-        status: field('Status'),
-        total: num('Total Stages'),
-        completed: num('Completed'),
-      };
+      return parseStateHeader(await readText(vscode.Uri.joinPath(dir, 'aidlc-state.md')));
     } catch {
       return {};
-    }
-  }
-
-  private pickDefault(files: QuestionsFileInfo[], currentStage?: string): string | undefined {
-    const byStage = currentStage ? files.find((f) => f.stage === currentStage) : undefined;
-    return (byStage ?? files.find((f) => f.open > 0) ?? files[0])?.relPath;
-  }
-
-  /** Stages in scope: drops stages the scope excludes, keeps runtime skips ([S]). */
-  private inScope(state: WorkflowState | null): Stage[] {
-    return state ? state.stages.filter((s) => s.skipReason !== SCOPE_SKIP_REASON) : [];
-  }
-
-  private stageStatus(state: WorkflowState | null, slug: string): StageStatus | undefined {
-    return state?.stages.find((s) => s.slug === slug)?.status;
-  }
-
-  /** Returns why a stage's questions are read-only, or undefined when editable. */
-  private readOnlyFor(slug: string, status: StageStatus | undefined, currentStage?: string): string | undefined {
-    if (status && EDITABLE_STATUSES.includes(status)) {
-      return undefined;
-    }
-    if (!status && slug === currentStage) {
-      return undefined;
-    }
-    switch (status) {
-      case 'completed': return 'This stage is completed. Its answers are shown read-only.';
-      case 'awaiting-approval': return 'This stage is waiting for your approval. Answers can no longer be changed here.';
-      case 'skipped': return 'This stage was skipped. Its answers are shown read-only.';
-      case 'pending': return 'This stage has not started yet.';
-      default: return 'This file does not belong to the stage in progress. It is shown read-only.';
     }
   }
 
@@ -448,20 +225,7 @@ export class QuestionsPanel {
     return (await this.md(text)).trim().replace(/^<p>([\s\S]*)<\/p>$/, '$1');
   }
 
-  private progress(state: WorkflowState | null) {
-    const stages = this.inScope(state);
-    return PHASE_NAMES.map((name, id) => ({
-      name,
-      stages: stages.filter((s) => s.phase === id).map((s) => ({ name: s.name, status: s.status })),
-    })).filter((p) => p.stages.length > 0);
-  }
-
-  /** The stage whose approval gate is open, if any. */
-  private openGate(state: WorkflowState | null): Stage | undefined {
-    return state?.stages.find((s) => s.status === 'awaiting-approval' && !!s.slug);
-  }
-
-  private async review(root: vscode.Uri, dir: vscode.Uri, gate: Stage, next?: string) {
+  private async review(root: vscode.Uri, dir: vscode.Uri, gate: Stage, next?: string): Promise<ReviewView> {
     const slug = gate.slug as string;
     return {
       stage: slug,
@@ -474,7 +238,7 @@ export class QuestionsPanel {
   }
 
   /** Renders the documents a stage wrote to its folder (questions files excluded). */
-  private async stageDocuments(root: vscode.Uri, dir: vscode.Uri, slug: string) {
+  private async stageDocuments(root: vscode.Uri, dir: vscode.Uri, slug: string): Promise<ArtifactView[]> {
     return Promise.all(
       (await findStageArtifacts(dir, slug)).map(async (uri) => {
         const name = path.basename(uri.fsPath);
@@ -497,7 +261,7 @@ export class QuestionsPanel {
     );
   }
 
-  private async section(s: QuestionSection) {
+  private async section(s: QuestionSection): Promise<SectionView> {
     return {
       key: s.key,
       kind: s.kind,
@@ -544,13 +308,13 @@ export class QuestionsPanel {
         return;
       }
       const [files, st] = await Promise.all([listQuestionFiles(root, dir, this.output), this.currentStatus(dir)]);
-      const gate = this.openGate(state);
+      const gate = openGate(state);
       const review = gate ? await this.review(root, dir, gate, st.next) : null;
       this.gateStage = gate?.slug;
       if (!this.selected || !files.some((f) => f.relPath === this.selected)) {
-        this.selected = this.pickDefault(files, gate?.slug ?? st.stage);
+        this.selected = pickDefaultFile(files, gate?.slug ?? st.stage);
       }
-      const scoped = this.inScope(state);
+      const scoped = stagesInScope(state);
       const header = {
         workspace: path.basename(root.fsPath),
         intent: path.basename(dir.fsPath),
@@ -559,16 +323,16 @@ export class QuestionsPanel {
         status: st.status,
         completed: st.completed ?? scoped.filter((s) => s.status === 'completed').length,
         total: st.total ?? scoped.length,
-        phases: this.progress(state),
+        phases: phaseProgress(state),
       };
       const fileList = files.map((f) => {
-        const status = this.stageStatus(state, f.stage);
+        const status = stageStatus(state, f.stage);
         return {
           relPath: f.relPath,
           stage: f.stage,
           open: f.open,
           total: f.total,
-          readOnly: !!this.readOnlyFor(f.stage, status, st.stage),
+          readOnly: !!readOnlyReason(f.stage, status, st.stage),
           current: f.stage === st.stage,
         };
       });
@@ -579,11 +343,11 @@ export class QuestionsPanel {
       }
       const text = await readText(file.uri);
       const hash = sha(text);
-      this.readOnlyReason = this.readOnlyFor(file.stage, this.stageStatus(state, file.stage), st.stage);
+      this.readOnlyReason = readOnlyReason(file.stage, stageStatus(state, file.stage), st.stage);
       if (this.renderedFile === file.relPath && this.renderedHash === hash) {
         // Same content as on screen (often our own autosave): refresh only the
         // header, so what the person is typing is never redrawn.
-        this.post({ type: 'meta', header, files: fileList, agent, review, readOnly: this.readOnlyReason });
+        this.post({ type: 'meta', header, files: fileList, agent, review });
         return;
       }
       const parsed = parseQuestions(text);
@@ -610,7 +374,7 @@ export class QuestionsPanel {
           this.stageDocuments(root, dir, file.stage),
         ])
         : [undefined, undefined, []];
-      const doc = {
+      const doc: DocView = {
         relPath: file.relPath,
         stage: file.stage,
         readOnly: this.readOnlyReason,
@@ -649,7 +413,7 @@ export class QuestionsPanel {
     }
   }
 
-  private post(message: Record<string, unknown>): void {
+  private post(message: ToPage): void {
     void this.panel.webview.postMessage(message);
   }
 
@@ -773,7 +537,7 @@ export class QuestionsPanel {
       return;
     }
     // Re-check against disk: the gate may have closed since the page rendered.
-    const gate = this.openGate(await this.stateManager.getCurrentState());
+    const gate = openGate(await this.stateManager.getCurrentState());
     if (!gate?.slug || gate.slug !== this.gateStage) {
       this.toast('No approval is pending for this stage any more. Reloading.', 'warn');
       await this.refresh();
@@ -1024,9 +788,11 @@ export class QuestionsPanel {
     const result = await this.bridge.send(root, prompt);
     if (result.mode === 'direct') {
       this.toast(okText);
+    } else if (result.mode === 'prefill') {
+      this.toast('The prompt is in the chat input: press Enter in the chat to send it.', 'warn');
     } else {
       this.toast(
-        `Prompt copied to the clipboard${result.reason ? ` (${result.reason})` : ''}. Paste it in the Kiro chat to send it.`,
+        `Prompt copied to the clipboard${result.reason ? ` (${result.reason})` : ''}. Paste it in the workflow chat to send it.`,
         'warn'
       );
     }
@@ -1040,6 +806,8 @@ export class QuestionsPanel {
     const webview = this.panel.webview;
     const nonce = randomBytes(16).toString('base64');
     const res = (f: string) => webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'resources', 'questions', f));
+    // Built from src/webview/questions.ts by tsconfig.webview.json.
+    const script = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'out', 'web', 'webview', 'questions.js'));
     // Markdown is rendered by the built-in markdown extension; the CSP blocks
     // any script or inline handler it might contain.
     const csp = [
@@ -1063,7 +831,7 @@ export class QuestionsPanel {
 <div id="banner" role="status" hidden></div>
 <main id="main"><p class="muted">Loading…</p></main>
 <div id="toast" role="status" aria-live="polite" hidden></div>
-<script nonce="${nonce}" src="${res('questions.js')}"></script>
+<script type="module" nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;
   }

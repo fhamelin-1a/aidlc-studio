@@ -8,13 +8,16 @@
  * answer for the person and not to move the workflow on.
  */
 
+import type { DiscussKind } from '../types/questionsProtocol';
+
 /**
+ * Discussion kinds:
  * - clarify: "Ask about this question" - explain it; no edit expected.
  * - challenge: "This question is wrong or incomplete" - re-check its
  *   assumptions and fix it (covers both "your premise is wrong" and
  *   "change it like this").
  */
-export type DiscussKind = 'clarify' | 'challenge';
+export type { DiscussKind };
 
 export interface QuestionRef {
   key: string;

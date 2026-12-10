@@ -14,12 +14,10 @@
  */
 import { createHash } from 'crypto';
 import { applyAnswers, formatAnswer, parseQuestions, QuestionSection } from './questionsParser';
+import type { AnswerValue, DraftState } from '../types/questionsProtocol';
 
-export interface AnswerValue {
-  letters: string[];
-  other: string;
-  comment: string;
-}
+export type { AnswerValue, DraftState };
+
 
 export interface Draft extends AnswerValue {
   /** Fingerprint of the question when the person started answering it. */
@@ -29,7 +27,6 @@ export interface Draft extends AnswerValue {
   updatedAt: number;
 }
 
-export type DraftState = 'ok' | 'question-changed' | 'answer-changed' | 'deleted';
 
 export interface MergeResult {
   text: string;

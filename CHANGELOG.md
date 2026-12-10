@@ -7,8 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **AIDLC Questions** tab (`Answer Questions`): renders the active intent's
+  `*-questions.md` files as forms (single/multi choice, "Other", comments) and
+  writes only the `[Answer]:` lines the person edited. Answers autosave; saving
+  pauses while the agent works, and a per-question merge (Keep my answer / Use
+  the file's) handles questions the agent changed meanwhile. Files of stages
+  that are not in progress are read-only.
+- From the tab: ask about or challenge a question, suggest a missing question,
+  continue the workflow once every question is answered, and reply to a stage
+  approval gate (Approve / Request changes / free reply) or to Code
+  Generation's Plan Approval with its exact labels.
+- Chat bridge for those prompts: sent directly to the workflow's chat session
+  when the host supports it, otherwise placed in the chat input (press Enter),
+  otherwise copied to the clipboard. Configurable with
+  `amadeus-aidlc.questions.promptDelivery`.
+- Optional notification when the agent writes unanswered questions
+  (`amadeus-aidlc.questions.notify`).
+
+### Fixed
+
+- The workspace's own `aidlc/` records are no longer packaged into the VSIX.
+
 ### Changed
 
+- Approve Stage, Request Changes and Review Artifact now open the approval
+  view of the Questions tab instead of copying a reply to the clipboard.
 - Open-source readiness: rewrote `README.md`, added `CODE_OF_CONDUCT.md`,
   `CHANGELOG.md`, issue/PR templates, and removed internal-only files.
 

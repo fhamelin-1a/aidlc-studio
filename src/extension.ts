@@ -19,7 +19,7 @@ import { RuleLoader } from './services/ruleLoader';
 import { BunInstaller } from './services/bunInstaller';
 import { GitInstaller } from './services/gitInstaller';
 import { UpdateChecker } from './services/updateChecker';
-import { KiroAgentBridge } from './services/kiroAgentBridge';
+import { ChatBridge } from './services/chatBridge';
 import { parseQuestions } from './services/questionsParser';
 import { QuestionsPanel } from './views/questionsPanel';
 import { Intent } from './types';
@@ -51,7 +51,7 @@ function activateInternal(context: vscode.ExtensionContext): void {
   const ruleLoader = new RuleLoader(context, outputChannel);
   const bunInstaller = new BunInstaller(outputChannel);
   const gitInstaller = new GitInstaller(outputChannel);
-  const agentBridge = new KiroAgentBridge(outputChannel);
+  const agentBridge = new ChatBridge(outputChannel);
   // Unsaved answers in the Questions tab survive a window reload.
   QuestionsPanel.storage = context.workspaceState;
 
