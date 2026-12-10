@@ -15,7 +15,26 @@ export class ApproveCommand {
   ) {}
 
   /**
+   * Opens the AIDLC Questions tab in review mode for the stage awaiting
+   * approval: rendered documents plus Approve / Request changes / Other, sent
+   * to the workflow's Kiro chat. Replaces the clipboard flows below.
+   */
+  async openReview(stageId?: string): Promise<void> {
+    const state = await this.stateManager.getCurrentState();
+    const stage = stageId
+      ? state?.stages.find((s) => s.id === stageId)
+      : state?.stages.find((s) => s.status === 'awaiting-approval');
+    if (!stage || stage.status !== 'awaiting-approval') {
+      vscode.window.showInformationMessage('No stage is awaiting approval.');
+      return;
+    }
+    this.onApprovalChange();
+    await vscode.commands.executeCommand('amadeus-aidlc.openQuestions', { stageSlug: stage.slug, review: true });
+  }
+
+  /**
    * Open the artifact file for the stage awaiting approval.
+   * (Legacy flow, kept for reference; the commands now call openReview.)
    */
   async reviewArtifact(stageId?: string): Promise<void> {
     const state = await this.stateManager.getCurrentState();

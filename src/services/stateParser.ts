@@ -220,6 +220,7 @@ export class StateParser {
 
         stages.push({
           id: stageId,
+          slug,
           name: stageName,
           phase: currentPhaseId,
           leadAgent,

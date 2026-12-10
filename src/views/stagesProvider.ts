@@ -112,6 +112,7 @@ export class StagesProvider implements vscode.TreeDataProvider<StageTreeItem> {
     );
 
     item.stageId = stage.id;
+    item.stageSlug = stage.slug;
 
     // Build rich tooltip
     item.tooltip = this.buildTooltip(stage);
@@ -122,6 +123,13 @@ export class StagesProvider implements vscode.TreeDataProvider<StageTreeItem> {
         command: 'amadeus-aidlc.reviewArtifact',
         title: 'Review Artifact',
         arguments: [stage.id],
+      };
+    } else if (stage.slug && ['completed', 'active', 'revised', 'awaiting-approval'].includes(stage.status)) {
+      // Clicking a started stage shows the questions it asked (read-only once done).
+      item.command = {
+        command: 'amadeus-aidlc.openQuestions',
+        title: 'View Questions',
+        arguments: [{ stageSlug: stage.slug }],
       };
     }
 
@@ -236,6 +244,7 @@ export class StagesProvider implements vscode.TreeDataProvider<StageTreeItem> {
 export class StageTreeItem extends vscode.TreeItem {
   phaseId?: PhaseId;
   stageId?: string;
+  stageSlug?: string;
 
   constructor(
     label: string,

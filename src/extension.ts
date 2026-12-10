@@ -19,6 +19,9 @@ import { RuleLoader } from './services/ruleLoader';
 import { BunInstaller } from './services/bunInstaller';
 import { GitInstaller } from './services/gitInstaller';
 import { UpdateChecker } from './services/updateChecker';
+import { KiroAgentBridge } from './services/kiroAgentBridge';
+import { parseQuestions } from './services/questionsParser';
+import { QuestionsPanel } from './views/questionsPanel';
 import { Intent } from './types';
 
 let stateManager: StateManager;
@@ -48,6 +51,9 @@ function activateInternal(context: vscode.ExtensionContext): void {
   const ruleLoader = new RuleLoader(context, outputChannel);
   const bunInstaller = new BunInstaller(outputChannel);
   const gitInstaller = new GitInstaller(outputChannel);
+  const agentBridge = new KiroAgentBridge(outputChannel);
+  // Unsaved answers in the Questions tab survive a window reload.
+  QuestionsPanel.storage = context.workspaceState;
 
   // Restore the variant that was active in the previous session (or auto-detect
   // from workspace files). Must complete before version checks and loadStatus()
@@ -171,10 +177,13 @@ function activateInternal(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('amadeus-aidlc.showStatus', () => quickCmd.status()),
 
     // Approval actions
-    vscode.commands.registerCommand('amadeus-aidlc.approveStage', (stageId?: string) => approveCmd.approveStage(stageId)),
-    vscode.commands.registerCommand('amadeus-aidlc.requestChanges', (stageId?: string) => approveCmd.requestChanges(stageId)),
+    // Approve / Request changes / Review open the review mode of the AIDLC
+    // Questions tab, which sends the reply to the workflow's chat. The tree
+    // passes a StageTreeItem, CodeLens and code pass a stage id string.
+    vscode.commands.registerCommand('amadeus-aidlc.approveStage', (arg?: unknown) => approveCmd.openReview(stageIdOf(arg))),
+    vscode.commands.registerCommand('amadeus-aidlc.requestChanges', (arg?: unknown) => approveCmd.openReview(stageIdOf(arg))),
     vscode.commands.registerCommand('amadeus-aidlc.skipStage', (stageId?: string) => approveCmd.skipStage(stageId)),
-    vscode.commands.registerCommand('amadeus-aidlc.reviewArtifact', (stageId?: string) => approveCmd.reviewArtifact(stageId)),
+    vscode.commands.registerCommand('amadeus-aidlc.reviewArtifact', (arg?: unknown) => approveCmd.openReview(stageIdOf(arg))),
 
     // Analytics
     vscode.commands.registerCommand('amadeus-aidlc.openAnalytics', async () => {
@@ -200,6 +209,21 @@ function activateInternal(context: vscode.ExtensionContext): void {
         }
       }
       AnalyticsPanel.show(dirName);
+    }),
+
+    // Questions form (editor tab)
+    // Arguments: a questions file Uri (editor/explorer), a Stages tree item or
+    // { stageSlug } (Stages panel click), or nothing (command palette).
+    vscode.commands.registerCommand('amadeus-aidlc.openQuestions', async (arg?: unknown) => {
+      const uri = arg instanceof vscode.Uri && arg.fsPath.endsWith('-questions.md') ? arg : undefined;
+      const stageSlug = !uri && arg && typeof arg === 'object' && typeof (arg as { stageSlug?: unknown }).stageSlug === 'string'
+        ? (arg as { stageSlug: string }).stageSlug
+        : undefined;
+      const review = !uri && !!arg && typeof arg === 'object' && (arg as { review?: unknown }).review === true;
+      const shown = await QuestionsPanel.show(context.extensionUri, stateManager, agentBridge, outputChannel, { uri, stageSlug, review });
+      if (!shown) {
+        vscode.window.showInformationMessage(`AIDLC: the ${stageSlug} stage did not ask any questions.`);
+      }
     }),
 
     // Documentation
@@ -342,6 +366,7 @@ function activateInternal(context: vscode.ExtensionContext): void {
     outputChannel.appendLine('State file changed — refreshing views.');
     stateManager.invalidateCache();
     refreshAll();
+    QuestionsPanel.notifyChanged();
   };
   stateWatcher.onDidChange(onStateChange);
   stateWatcher.onDidCreate(onStateChange);
@@ -364,6 +389,39 @@ function activateInternal(context: vscode.ExtensionContext): void {
   intentsJsonWatcher.onDidCreate(onStateChange);
   context.subscriptions.push(intentsJsonWatcher);
 
+  // Watch questions files: refresh the Questions tab, and offer to open it when
+  // the agent writes questions that are still unanswered.
+  const questionsWatcher = vscode.workspace.createFileSystemWatcher('**/aidlc/**/*-questions.md');
+  const notified = new Map<string, number>();
+  const onQuestionsChange = async (uri: vscode.Uri) => {
+    QuestionsPanel.notifyChanged();
+    if (QuestionsPanel.current || !vscode.workspace.getConfiguration('amadeus-aidlc').get<boolean>('questions.notify', true)) {
+      return;
+    }
+    try {
+      const open = parseQuestions(Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf-8')).openCount;
+      // Notify once per file for a given number of open questions.
+      if (open === 0 || notified.get(uri.fsPath) === open) {
+        return;
+      }
+      notified.set(uri.fsPath, open);
+      const stage = uri.path.split('/').pop()?.replace(/-questions\.md$/, '') ?? 'this stage';
+      const action = await vscode.window.showInformationMessage(
+        `AIDLC: ${open} open question${open > 1 ? 's' : ''} for ${stage}.`,
+        'Answer in AIDLC Questions'
+      );
+      if (action) {
+        vscode.commands.executeCommand('amadeus-aidlc.openQuestions', uri);
+      }
+    } catch {
+      // file vanished between the event and the read
+    }
+  };
+  questionsWatcher.onDidCreate(onQuestionsChange);
+  questionsWatcher.onDidChange(onQuestionsChange);
+  questionsWatcher.onDidDelete(() => QuestionsPanel.notifyChanged());
+  context.subscriptions.push(questionsWatcher);
+
   outputChannel.appendLine('AIDLC Studio activated.');
 
   // Show welcome page on first install (or if setting is enabled)
@@ -373,6 +431,16 @@ function activateInternal(context: vscode.ExtensionContext): void {
     context.globalState.update('hasSeenWelcome', true);
     import('./views/welcomePanel').then(({ WelcomePanel }) => WelcomePanel.show(context));
   }
+}
+
+function stageIdOf(arg: unknown): string | undefined {
+  if (typeof arg === 'string') {
+    return arg;
+  }
+  if (arg && typeof arg === 'object' && typeof (arg as { stageId?: unknown }).stageId === 'string') {
+    return (arg as { stageId: string }).stageId;
+  }
+  return undefined;
 }
 
 export function deactivate(): void {
@@ -425,7 +493,7 @@ async function checkSetupAndResume(
     );
 
     if (action === 'Review Now') {
-      approveCmd.reviewArtifact(awaitingStage.id);
+      approveCmd.openReview(awaitingStage.id);
     }
     return;
   }

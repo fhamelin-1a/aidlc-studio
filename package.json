@@ -234,6 +234,12 @@
         "title": "Welcome",
         "category": "AIDLC Studio",
         "icon": "$(home)"
+      },
+      {
+        "command": "amadeus-aidlc.openQuestions",
+        "title": "Answer Questions",
+        "category": "AIDLC Studio",
+        "icon": "$(comment-discussion)"
       }
     ],
     "viewsContainers": {
@@ -303,6 +309,11 @@
           "command": "amadeus-aidlc.openAnalytics",
           "when": "view == amadeus-aidlc.system",
           "group": "navigation"
+        },
+        {
+          "command": "amadeus-aidlc.openQuestions",
+          "when": "view == amadeus-aidlc.workflowProgress",
+          "group": "navigation"
         }
       ],
       "view/item/context": [
@@ -330,6 +341,11 @@
           "command": "amadeus-aidlc.updateWorkspace",
           "when": "view == amadeus-aidlc.system && viewItem == system-repo-version",
           "group": "inline"
+        },
+        {
+          "command": "amadeus-aidlc.openQuestions",
+          "when": "view == amadeus-aidlc.stages && viewItem =~ /^stage-(completed|active|revised|awaiting-approval)$/",
+          "group": "inline@0"
         }
       ],
       "commandPalette": [
@@ -348,6 +364,20 @@
         {
           "command": "amadeus-aidlc.skipStage",
           "when": "amadeus-aidlc.hasAwaitingApproval"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "amadeus-aidlc.openQuestions",
+          "when": "resourceFilename =~ /-questions\\.md$/",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "amadeus-aidlc.openQuestions",
+          "when": "resourceFilename =~ /-questions\\.md$/",
+          "group": "navigation"
         }
       ]
     },
@@ -416,6 +446,24 @@
           "type": "boolean",
           "default": true,
           "description": "Show the welcome page when the extension activates for the first time."
+        },
+        "amadeus-aidlc.questions.promptDelivery": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "clipboard"
+          ],
+          "enumDescriptions": [
+            "Send prompts straight to the workflow's Kiro chat session when this Kiro build supports it; otherwise copy them to the clipboard",
+            "Always copy prompts to the clipboard and focus the chat input"
+          ],
+          "default": "auto",
+          "description": "How the AIDLC Questions tab delivers prompts (continue, ask about a question, challenge a question, missing question) to the agent."
+        },
+        "amadeus-aidlc.questions.notify": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when the agent writes unanswered AI-DLC questions."
         }
       }
     }

@@ -40,6 +40,8 @@ export interface ApprovalInfo {
 
 export interface Stage {
   id: string; // e.g. "1.1", "2.3"
+  /** Stage slug as written in aidlc-state.md (e.g. "requirements-analysis"). */
+  slug?: string;
   name: string;
   phase: PhaseId;
   leadAgent: AgentId;
