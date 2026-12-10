@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   code written (from `source-manifest.json` and git), documents, and the
   audit trail grouped by stage run. Inactive intents get an inline
   "Switch to This Intent" action.
+- **Go Back to This Stage…** (Stages panel context menu): previews a jump with
+  the engine's read-only `aidlc engine jump resolve` (this stage and
+  everything after, or only this stage), lists the stages and approvals that
+  come up again, lets you pick Keep / Modify / Redo per stage, and sends the
+  command with your reason to the workflow chat after confirmation. Jumps
+  appear in the Intent view timeline.
 
 ### Fixed
 

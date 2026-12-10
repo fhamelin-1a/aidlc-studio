@@ -23,6 +23,7 @@ import { ChatBridge } from './services/chatBridge';
 import { parseQuestions } from './services/questionsParser';
 import { QuestionsPanel } from './views/questionsPanel';
 import { IntentPanel } from './views/intentPanel';
+import { ReworkPanel } from './views/reworkPanel';
 import { Intent } from './types';
 
 let stateManager: StateManager;
@@ -240,6 +241,16 @@ function activateInternal(context: vscode.ExtensionContext): void {
     }),
 
     // Intent switching — direct click from tree (no QuickPick)
+    // "Go back to this stage…" planner. Arg: a StageTreeItem (right-click) or { stageSlug }.
+    vscode.commands.registerCommand('amadeus-aidlc.goBackToStage', async (arg?: unknown) => {
+      const slug = arg && typeof arg === 'object' && typeof (arg as { stageSlug?: unknown }).stageSlug === 'string'
+        ? (arg as { stageSlug: string }).stageSlug
+        : undefined;
+      if (slug) {
+        await ReworkPanel.show(slug, stateManager, agentBridge, outputChannel);
+      }
+    }),
+
     // Intent view (read-only). Arg: an Intent (tree click) or an IntentTreeItem.
     vscode.commands.registerCommand('amadeus-aidlc.openIntent', (arg?: unknown) => {
       const intent = intentOf(arg);

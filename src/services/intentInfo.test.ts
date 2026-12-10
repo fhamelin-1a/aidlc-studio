@@ -114,6 +114,16 @@ describe('groupTimeline', () => {
     expect(groups[3].entries[0]).toMatchObject({ kind: 'phase', text: 'Workflow started (scope express)' });
   });
 
+  it('opens a new group for the target of a stage jump', () => {
+    const groups = groupTimeline([
+      ev('2026-12-01T10:00:00Z', 'STAGE_STARTED', { Stage: 'code' }),
+      ev('2026-12-01T11:00:00Z', 'STAGE_JUMPED', { Direction: 'BACKWARD', Source: 'code', Target: 'reqs' }),
+      ev('2026-12-01T11:05:00Z', 'QUESTION_ANSWERED', { Details: 'Q2 = B' }),
+    ]);
+    expect(groups.map((g) => g.stage)).toEqual(['reqs', 'code']);
+    expect(groups[0].entries.map((e) => e.text)).toEqual(['Answered: Q2 = B', 'Jump backward from Code to Reqs']);
+  });
+
   it('keeps phase skips and returns nothing for no events', () => {
     const groups = groupTimeline([ev('2026-12-01T09:00:00Z', 'PHASE_SKIPPED', { Phase: 'operation', Reason: 'scope' })]);
     expect(groups[0].entries[0].text).toBe('Operation phase skipped: scope');

@@ -252,6 +252,12 @@
         "title": "Switch to This Intent",
         "category": "AIDLC Studio",
         "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "amadeus-aidlc.goBackToStage",
+        "title": "Go Back to This Stage…",
+        "category": "AIDLC Studio",
+        "icon": "$(history)"
       }
     ],
     "viewsContainers": {
@@ -363,6 +369,11 @@
           "command": "amadeus-aidlc.switchIntentDirect",
           "when": "view == amadeus-aidlc.intents && viewItem == intent-inactive",
           "group": "inline@1"
+        },
+        {
+          "command": "amadeus-aidlc.goBackToStage",
+          "when": "view == amadeus-aidlc.stages && viewItem =~ /^stage-(completed|active|revised|awaiting-approval)$/",
+          "group": "rework@1"
         }
       ],
       "commandPalette": [
@@ -388,6 +399,10 @@
         },
         {
           "command": "amadeus-aidlc.switchIntentDirect",
+          "when": "false"
+        },
+        {
+          "command": "amadeus-aidlc.goBackToStage",
           "when": "false"
         }
       ],

@@ -180,6 +180,7 @@ const STAGE_RELATIVE: Record<string, (f: Record<string, string>) => string | nul
   ERROR_LOGGED: (f) => `Error: ${short(f.Error, 160)}`,
   REVIEW_COMPLETED: (f) => `Review completed${f.Verdict ? ` (${f.Verdict})` : ''}`,
   REVIEW_REQUESTED: () => 'Review requested',
+  STAGE_JUMPED: (f) => `Jump ${(f.Direction ?? '').toLowerCase()} from ${slugName(f.Source)} to ${slugName(f.Target)}`,
 };
 
 const KIND: Record<string, TimelineEntry['kind']> = {
@@ -187,7 +188,7 @@ const KIND: Record<string, TimelineEntry['kind']> = {
   STAGE_AWAITING_APPROVAL: 'gate', GATE_APPROVED: 'gate', GATE_REJECTED: 'gate', CHANGES_REQUESTED: 'gate',
   PLAN_APPROVAL_RECORDED: 'gate', SUMMARY_CONFIRMATION_RECORDED: 'gate',
   QUESTION_ANSWERED: 'answer', DECISION_RECORDED: 'decision', CHANGE_ACCEPTED: 'decision', ARTIFACT_REUSED: 'decision',
-  ERROR_LOGGED: 'problem', REVIEW_COMPLETED: 'other', REVIEW_REQUESTED: 'other',
+  ERROR_LOGGED: 'problem', REVIEW_COMPLETED: 'other', REVIEW_REQUESTED: 'other', STAGE_JUMPED: 'phase',
 };
 
 const OUTCOME: Record<string, StageOutcome> = {
@@ -210,7 +211,12 @@ export function groupTimeline(events: AuditEvent[]): TimelineGroup[] {
     if (e.event === 'STAGE_STARTED' && f.Stage) {
       running = f.Stage;
     }
-    let stage: string | undefined = f.Stage ?? running;
+    if (e.event === 'STAGE_JUMPED' && f.Target) {
+      // The jump opens a new run of its target stage.
+      running = f.Target;
+      current = undefined;
+    }
+    let stage: string | undefined = e.event === 'STAGE_JUMPED' ? f.Target : f.Stage ?? running;
     let text: string | null;
     let kind = KIND[e.event];
     if (STAGE_RELATIVE[e.event]) {
